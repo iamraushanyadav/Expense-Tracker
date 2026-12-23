@@ -4,9 +4,7 @@ import Navbar from './Navbar';
 import Sidebar from './Sidebar';
 import ExpenseModal from '../expenses/ExpenseModal';
 import IncomeModal from '../income/IncomeModal';
-import { expenseService } from '../../services/expenseService';
-import { incomeService } from '../../services/incomeService';
-import { categoryService } from '../../services/categoryService';
+import { expenseService, incomeService, categoryService } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
 export const AppLayout = () => {
@@ -18,54 +16,25 @@ export const AppLayout = () => {
   const { showToast } = useToast();
   const location = useLocation();
 
-  // Close mobile sidebar on route change
-  useEffect(() => {
-    setSidebarOpen(false);
-  }, [location.pathname]);
-
-  const loadCategories = async () => {
-    try {
-      const res = await categoryService.getCategories();
-      if (res.success) {
-        setCategories(res.data);
-      }
-    } catch (err) {
-      console.error('Failed to load categories', err);
-    }
-  };
+  useEffect(() => setSidebarOpen(false), [location.pathname]);
 
   useEffect(() => {
-    loadCategories();
+    categoryService.getCategories()
+      .then((res) => res.success && setCategories(res.data))
+      .catch((err) => console.error('Failed to load categories', err));
   }, []);
 
-  const handleCreateExpense = async (data) => {
+  const handleQuickAdd = async (fn, close, okMsg, errMsg) => {
     setActionLoading(true);
     try {
-      const res = await expenseService.createExpense(data);
+      const res = await fn();
       if (res.success) {
-        showToast('Expense recorded successfully!', 'success');
-        setIsExpenseModalOpen(false);
-        // Dispatch event so active page can refresh its data
+        showToast(okMsg, 'success');
+        close(false);
         window.dispatchEvent(new CustomEvent('spendflow:refresh'));
       }
     } catch (err) {
-      showToast(err.response?.data?.message || 'Failed to create expense', 'error');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleCreateIncome = async (data) => {
-    setActionLoading(true);
-    try {
-      const res = await incomeService.createIncome(data);
-      if (res.success) {
-        showToast('Income recorded successfully!', 'success');
-        setIsIncomeModalOpen(false);
-        window.dispatchEvent(new CustomEvent('spendflow:refresh'));
-      }
-    } catch (err) {
-      showToast(err.response?.data?.message || 'Failed to record income', 'error');
+      showToast(err.response?.data?.message || errMsg, 'error');
     } finally {
       setActionLoading(false);
     }
@@ -73,36 +42,29 @@ export const AppLayout = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex">
-      {/* Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         onQuickAddExpense={() => setIsExpenseModalOpen(true)}
         onQuickAddIncome={() => setIsIncomeModalOpen(true)}
       />
-
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        <Navbar onToggleSidebar={() => setSidebarOpen((prev) => !prev)} />
-
+        <Navbar onToggleSidebar={() => setSidebarOpen((p) => !p)} />
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-fade-in">
           <Outlet />
         </main>
       </div>
-
-      {/* Global Quick Modals */}
       <ExpenseModal
         isOpen={isExpenseModalOpen}
         onClose={() => setIsExpenseModalOpen(false)}
-        onSubmit={handleCreateExpense}
+        onSubmit={(d) => handleQuickAdd(() => expenseService.createExpense(d), setIsExpenseModalOpen, 'Expense recorded successfully!', 'Failed to create expense')}
         categories={categories}
         isLoading={actionLoading}
       />
-
       <IncomeModal
         isOpen={isIncomeModalOpen}
         onClose={() => setIsIncomeModalOpen(false)}
-        onSubmit={handleCreateIncome}
+        onSubmit={(d) => handleQuickAdd(() => incomeService.createIncome(d), setIsIncomeModalOpen, 'Income recorded successfully!', 'Failed to record income')}
         isLoading={actionLoading}
       />
     </div>

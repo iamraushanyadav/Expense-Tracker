@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 
 const CURRENCIES = {
   INR: { code: 'INR', symbol: '₹', name: 'Indian Rupee', locale: 'en-IN' },
@@ -14,47 +14,32 @@ const CURRENCIES = {
 const CurrencyContext = createContext();
 
 export const CurrencyProvider = ({ children }) => {
-  const [currencyCode, setCurrencyCode] = useState(() => {
-    return localStorage.getItem('spendflow_currency') || 'INR';
-  });
-
+  const [currencyCode, setCurrencyCode] = useState(() => localStorage.getItem('spendflow_currency') || 'INR');
   const currency = CURRENCIES[currencyCode] || CURRENCIES.INR;
 
   const setCurrency = (code) => {
-    if (CURRENCIES[code]) {
-      setCurrencyCode(code);
-      localStorage.setItem('spendflow_currency', code);
-    }
+    if (!CURRENCIES[code]) return;
+    setCurrencyCode(code);
+    localStorage.setItem('spendflow_currency', code);
   };
 
-  const formatCurrency = (amount, options = {}) => {
+  const formatCurrency = (amount, { decimals } = {}) => {
     const num = Number(amount) || 0;
-    const formattedNum = num.toLocaleString(currency.locale, {
-      minimumFractionDigits: options.decimals ?? (num % 1 === 0 ? 0 : 2),
+    return `${currency.symbol}${num.toLocaleString(currency.locale, {
+      minimumFractionDigits: decimals ?? (num % 1 === 0 ? 0 : 2),
       maximumFractionDigits: 2,
-    });
-    return `${currency.symbol}${formattedNum}`;
+    })}`;
   };
 
   return (
-    <CurrencyContext.Provider
-      value={{
-        currency,
-        currencyCode,
-        currencies: CURRENCIES,
-        setCurrency,
-        formatCurrency,
-      }}
-    >
+    <CurrencyContext.Provider value={{ currency, currencyCode, currencies: CURRENCIES, setCurrency, formatCurrency }}>
       {children}
     </CurrencyContext.Provider>
   );
 };
 
 export const useCurrency = () => {
-  const context = useContext(CurrencyContext);
-  if (!context) {
-    throw new Error('useCurrency must be used within a CurrencyProvider');
-  }
-  return context;
+  const ctx = useContext(CurrencyContext);
+  if (!ctx) throw new Error('useCurrency must be used within a CurrencyProvider');
+  return ctx;
 };

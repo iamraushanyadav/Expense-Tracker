@@ -1,131 +1,76 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authService } from '../services/authService';
+import { authService } from '../services/api';
 
 const AuthContext = createContext();
 
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('userInfo');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return null;
-      }
-    }
+const readStoredUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem('userInfo')) || null;
+  } catch {
     return null;
-  });
+  }
+};
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(readStoredUser);
   const [loading, setLoading] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
 
+  const saveUser = (next) => {
+    setUser(next);
+    next ? localStorage.setItem('userInfo', JSON.stringify(next)) : localStorage.removeItem('userInfo');
+  };
+
   useEffect(() => {
-    // Verify token on app startup
-    const verifyUser = async () => {
+    const verify = async () => {
       if (user?.token) {
         try {
           const res = await authService.getProfile();
-          if (res.success) {
-            // Token valid - update user data with latest from server
-            const updatedUser = { ...user, ...res.data };
-            setUser(updatedUser);
-            localStorage.setItem('userInfo', JSON.stringify(updatedUser));
-          } else {
-            // Server returned failure but not a 401 — keep user logged in
-            // (could be a temporary server issue)
-          }
+          if (res.success) saveUser({ ...user, ...res.data });
         } catch (err) {
-          // IMPORTANT: Only logout if backend explicitly says token is invalid (401).
-          // For network errors, server down, timeout etc — keep user logged in so they
-          // don't get kicked out just because of a temporary connection problem.
-          const status = err.response?.status;
-          if (status === 401) {
-            // Token is genuinely expired or invalid — force logout
-            logout();
-          }
-          // Any other error (network, 500, etc) → stay logged in, just mark auth as checked
+          if (err.response?.status === 401) saveUser(null);
         }
       }
       setAuthChecked(true);
     };
+    verify();
 
-    verifyUser();
-
-    // Listen for custom 401 logout event (fired by api.js interceptor)
-    const handleLogoutEvent = () => {
-      setUser(null);
-      localStorage.removeItem('userInfo');
-    };
-    window.addEventListener('auth:logout', handleLogoutEvent);
-
-    return () => {
-      window.removeEventListener('auth:logout', handleLogoutEvent);
-    };
+    const onLogout = () => saveUser(null);
+    window.addEventListener('auth:logout', onLogout);
+    return () => window.removeEventListener('auth:logout', onLogout);
   }, []);
 
-  const login = async (email, password) => {
+  const authRequest = async (fn, fallbackMsg, merge = false) => {
     setLoading(true);
     try {
-      const res = await authService.login({ email, password });
+      const res = await fn();
       if (res.success && res.data) {
-        setUser(res.data);
-        localStorage.setItem('userInfo', JSON.stringify(res.data));
-        return { success: true, user: res.data };
+        const next = merge ? { ...user, ...res.data } : res.data;
+        saveUser(next);
+        return { success: true, user: next };
       }
-      return { success: false, message: res.message || 'Login failed' };
-    } catch (error) {
-      const msg = error.response?.data?.message || 'Login failed. Please check your credentials.';
-      return { success: false, message: msg };
+      return { success: false, message: res.message || fallbackMsg };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || fallbackMsg };
     } finally {
       setLoading(false);
     }
   };
 
-  const register = async (name, email, password, confirmPassword) => {
-    setLoading(true);
-    try {
-      const res = await authService.register({ name, email, password, confirmPassword });
-      if (res.success && res.data) {
-        setUser(res.data);
-        localStorage.setItem('userInfo', JSON.stringify(res.data));
-        return { success: true, user: res.data };
-      }
-      return { success: false, message: res.message || 'Registration failed' };
-    } catch (error) {
-      const msg = error.response?.data?.message || 'Registration failed. Please try again.';
-      return { success: false, message: msg };
-    } finally {
-      setLoading(false);
-    }
-  };
+  const login = (email, password) =>
+    authRequest(() => authService.login({ email, password }), 'Login failed. Please check your credentials.');
 
-  const logout = () => {
-    setUser(null);
-    localStorage.removeItem('userInfo');
-  };
+  const register = (name, email, password, confirmPassword) =>
+    authRequest(() => authService.register({ name, email, password, confirmPassword }), 'Registration failed. Please try again.');
 
-  const updateProfile = async (profileData) => {
-    try {
-      const res = await authService.updateProfile(profileData);
-      if (res.success && res.data) {
-        const updated = { ...user, ...res.data };
-        setUser(updated);
-        localStorage.setItem('userInfo', JSON.stringify(updated));
-        return { success: true, user: updated };
-      }
-      return { success: false, message: res.message };
-    } catch (error) {
-      const msg = error.response?.data?.message || 'Failed to update profile';
-      return { success: false, message: msg };
-    }
-  };
+  const updateProfile = (profileData) =>
+    authRequest(() => authService.updateProfile(profileData), 'Failed to update profile', true);
 
   const changePassword = async (passwordData) => {
     try {
-      const res = await authService.changePassword(passwordData);
-      return res;
-    } catch (error) {
-      const msg = error.response?.data?.message || 'Failed to change password';
-      return { success: false, message: msg };
+      return await authService.changePassword(passwordData);
+    } catch (err) {
+      return { success: false, message: err.response?.data?.message || 'Failed to change password' };
     }
   };
 
@@ -138,7 +83,7 @@ export const AuthProvider = ({ children }) => {
         authChecked,
         login,
         register,
-        logout,
+        logout: () => saveUser(null),
         updateProfile,
         changePassword,
       }}
@@ -149,9 +94,7 @@ export const AuthProvider = ({ children }) => {
 };
 
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider');
+  return ctx;
 };
